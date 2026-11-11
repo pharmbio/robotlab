@@ -71,13 +71,7 @@ gripper_code = str('''
         GripperMove(97)
     end
 
-    def GripperMove(pos, soft=False):
-        while not is_steady():
-            sync()
-        end
-        # compability with previous gripper where 255 means close.
-        # other numbers we send to portrait
-        close = pos == 255
+    def GripperStartMove(close, soft):
         if close:
             if soft:
                 GripperSend("~stop", "Parameter successfully set")
@@ -87,6 +81,25 @@ gripper_code = str('''
         else:
             GripperSend("~m_p_op", "Parameter successfully set")
         end
+    end
+
+    def GripperMove(pos, soft=False):
+        while not is_steady():
+            sync()
+        end
+        # compability with previous gripper where 255 means close.
+        # other numbers we send to portrait
+        close = pos == 255
+
+        # A close that does not finish within max_polls position polls is resent,
+        # up to max_attempts times in total, then the program stops with a fatal error.
+        # One poll takes ~0.3-0.4 s and a normal close finishes within ~3 polls.
+        max_polls = 10
+        max_attempts = 10
+        attempt = 1
+        polls = 0
+
+        GripperStartMove(close, soft)
 
         last = GripperPos()
 
@@ -94,6 +107,23 @@ gripper_code = str('''
         while 1:
             # sleep(0.2)
             p = GripperPos()
+            if close:
+                polls = polls + 1
+                if polls > max_polls:
+                    if attempt >= max_attempts:
+                        msg = str_cat("Gripper did not close after ", attempt) + str_cat(" attempts, stuck at ", p) + "mm"
+                        textmsg("fatal: ", msg)
+                        halt
+                    end
+                    warn = str_cat("close attempt ", attempt) + str_cat(" of ", max_attempts) + str_cat(" failed, stuck at ", p) + "mm, resending close"
+                    textmsg("log gripper warning: ", warn)
+                    attempt = attempt + 1
+                    polls = 0
+                    GripperStartMove(close, soft)
+                    last = GripperPos()
+                    continue
+                end
+            end
             if p == -1:
                 textmsg("log retrying GripperPos, p: ", p)
                 continue
@@ -111,6 +141,10 @@ gripper_code = str('''
                         sleep(10.0)
                     else:
                         textmsg("log gripper close finished at p: ", p)
+                        if attempt > 1:
+                            warn = str_cat("closed only on attempt ", attempt) + str_cat(" of ", max_attempts)
+                            textmsg("log gripper warning: ", warn)
+                        end
                     end
                 end
                 break
